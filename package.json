@@ -1,0 +1,22 @@
+{
+	"name": "crystal-brain",
+	"version": "1.0.0",
+	"private": true,
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"build": "esbuild src/main.js --bundle --minify --format=cjs --target=es2021 --external:obsidian --legal-comments=inline --outfile=main.js",
+		"lint": "eslint src"
+	},
+	"dependencies": {
+		"three": "0.188.0"
+	},
+	"devDependencies": {
+		"esbuild": "0.28.2",
+		"eslint": "^9.39.5",
+		"eslint-plugin-obsidianmd": "^0.6.0",
+		"obsidian": "latest",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.79.0"
+	}
+}

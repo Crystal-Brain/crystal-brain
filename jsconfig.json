@@ -1,0 +1,1 @@
+{"compilerOptions":{"allowJs":true,"checkJs":false,"module":"esnext","moduleResolution":"bundler","target":"es2021","lib":["es2023","dom"],"strict":false},"include":["src"]}

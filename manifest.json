@@ -1,0 +1,9 @@
+{
+	"id": "crystal-brain",
+	"name": "Crystal Brain",
+	"version": "1.0.0",
+	"minAppVersion": "1.5.0",
+	"description": "See your notes as cut crystals inside a glass brain you can spin, search and fly through.",
+	"author": "Crystal Brain",
+	"isDesktopOnly": true
+}
