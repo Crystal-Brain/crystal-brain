@@ -1,8 +1,8 @@
-.crystal-brain-view {
-	padding: 0 !important;
+.workspace-leaf-content[data-type='crystal-brain-view'] .view-content.crystal-brain-view {
+	padding: 0;
 	position: relative;
-	overflow: hidden !important;
-	background: #02040a !important;
+	overflow: hidden;
+	background: #02040a;
 }
 .crystal-brain-canvas {
 	position: absolute;

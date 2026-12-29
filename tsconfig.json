@@ -1,0 +1,16 @@
+{
+	"compilerOptions": {
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"target": "es2021",
+		"lib": ["es2023", "dom", "dom.iterable"],
+		"noImplicitAny": true,
+		"strictNullChecks": false,
+		"strictBindCallApply": true,
+		"useDefineForClassFields": false,
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true,
+		"noEmit": true
+	},
+	"include": ["src"]
+}

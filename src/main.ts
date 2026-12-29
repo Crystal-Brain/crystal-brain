@@ -1,22 +1,51 @@
-import { Plugin, ItemView, PluginSettingTab, Setting, Notice, debounce } from 'obsidian';
-import { CrystalView } from './viewer.js';
+import {
+	App,
+	Plugin,
+	ItemView,
+	PluginSettingTab,
+	Setting,
+	Notice,
+	TFile,
+	WorkspaceLeaf,
+	debounce,
+} from 'obsidian';
+import { CrystalView } from './viewer';
+import type { Edge, GraphNote, Vec3 } from './viewer';
+
+type Toggle = 'spin' | 'labels' | 'light';
+interface Conf {
+	spin: boolean;
+	labels: boolean;
+	light: boolean;
+	hide: string;
+	same: string;
+	pos: Record<string, Vec3>;
+}
+interface GraphFile {
+	colorGroups?: { query: string; color: { rgb: number } }[];
+}
+type Rule = [kind: string, text: string];
+interface Group {
+	r: Rule[];
+	color: string;
+}
 const TYPE = 'crystal-brain-view';
-const DEF = { spin: true, labels: false, light: false, hide: 'Templates', same: '', pos: {} };
+const DEF: Conf = { spin: true, labels: false, light: false, hide: 'Templates', same: '', pos: {} };
 const PAL = ['#ec7063', '#e8b730', '#b07cc6', '#f0883e', '#2ecc71', '#5dade2', '#aab4b6', '#1abc9c'];
 
 // Read the colors from the regular graph's groups. The first match wins, as it does there.
-function parse(q) {
+function parse(q: string): Rule[] {
 	return q
 		.split(/\s+OR\s+/)
-		.map((s) => {
+		.map((s): Rule | null => {
 			const m = s.trim().match(/^\(?(-?)(path|file):\s*(?:"([^"]*)"|(\S+?))\)?$/);
 			return m && !m[1] ? [m[2], (m[3] ?? m[4]).toLowerCase()] : null;
 		})
 		.filter(Boolean);
 }
-async function graphGroups(app) {
+async function graphGroups(app: App): Promise<Group[]> {
 	try {
-		const g = JSON.parse(await app.vault.adapter.read(app.vault.configDir + '/graph.json'));
+		const g = JSON.parse(await app.vault.adapter.read(app.vault.configDir + '/graph.json')) as GraphFile;
 		return (g.colorGroups || [])
 			.map((c) => ({ r: parse(c.query), color: '#' + (c.color.rgb >>> 0).toString(16).padStart(6, '0') }))
 			.filter((c) => c.r.length);
@@ -24,7 +53,7 @@ async function graphGroups(app) {
 		return [];
 	}
 }
-export async function buildGraph(app, set) {
+export async function buildGraph(app: App, set: Conf): Promise<{ notes: GraphNote[]; edges: Edge[] }> {
 	const G = await graphGroups(app),
 		hide = set.hide
 			.split('\n')
@@ -35,8 +64,8 @@ export async function buildGraph(app, set) {
 		.filter((f) => !hide.some((h) => f.path.toLowerCase().startsWith(h.replace(/\/?$/, '/'))))
 		.sort((a, b) => (a.path < b.path ? -1 : 1));
 	const ix = new Map(files.map((f, i) => [f.path, i])),
-		seen = new Set(),
-		edges = [];
+		seen = new Set<string>(),
+		edges: Edge[] = [];
 	for (const [s, t] of Object.entries(app.metadataCache.resolvedLinks)) {
 		const a = ix.get(s);
 		if (a === undefined) continue;
@@ -51,7 +80,7 @@ export async function buildGraph(app, set) {
 		}
 	}
 	const folders = [...new Set(files.map((f) => (f.path.includes('/') ? f.path.split('/')[0] : '')))];
-	const grp = (f) => {
+	const grp = (f: TFile): [number, string] => {
 		const p = f.path.toLowerCase(),
 			n = f.name.toLowerCase();
 		const i = G.findIndex((g) => g.r.some(([k, v]) => (k === 'path' ? p : n).includes(v)));
@@ -60,9 +89,9 @@ export async function buildGraph(app, set) {
 		const j = folders.indexOf(f.path.includes('/') ? f.path.split('/')[0] : '');
 		return [j, PAL[j % PAL.length]];
 	};
-	const notes = files.map((f) => {
+	const notes = files.map((f): GraphNote => {
 		const [g, c] = grp(f);
-		return { id: f.path, name: f.basename, group: g, color: c, deg: 0 };
+		return { id: f.path, name: f.basename, group: g, color: c, deg: 0, r: 0 };
 	});
 	const by = new Map(notes.map((n) => [n.name.toLowerCase(), n]));
 	for (const l of set.same.split('\n')) {
@@ -81,7 +110,11 @@ export async function buildGraph(app, set) {
 	return { notes, edges };
 }
 class BrainView extends ItemView {
-	constructor(leaf, plugin) {
+	plugin: CrystalBrain;
+	v: CrystalView | null;
+	sig: string;
+	empty: HTMLElement | null;
+	constructor(leaf: WorkspaceLeaf, plugin: CrystalBrain) {
 		super(leaf);
 		this.plugin = plugin;
 		this.navigation = false;
@@ -105,7 +138,7 @@ class BrainView extends ItemView {
 				spin: s.spin,
 				labels: s.labels,
 				light: s.light,
-				open: (p, e) => this.app.workspace.openLinkText(p, '', 'tab'),
+				open: (p) => void this.app.workspace.openLinkText(p, '', 'tab'),
 			});
 		} catch (e) {
 			console.error('Crystal Brain', e);
@@ -130,7 +163,7 @@ class BrainView extends ItemView {
 				this.v.search('');
 			}
 		});
-		const tog = (name, k, tip) => {
+		const tog = (name: string, k: Toggle, tip: string) => {
 			const b = bar.createEl('button', {
 				text: name,
 				attr: { 'aria-label': tip, 'aria-pressed': String(s[k]) },
@@ -141,7 +174,7 @@ class BrainView extends ItemView {
 				b.toggleClass('is-on', s[k]);
 				b.setAttribute('aria-pressed', String(s[k]));
 				this.v.setOption(k, s[k]);
-				this.plugin.saveSettings();
+				void this.plugin.saveSettings();
 			});
 		};
 		tog('Spin', 'spin', 'Turn slowly by itself');
@@ -152,7 +185,13 @@ class BrainView extends ItemView {
 			this.v.reset();
 		});
 		await this.refresh();
-		const again = debounce(() => this.refresh(), 1500, true);
+		const again = debounce(
+			(): void => {
+				void this.refresh();
+			},
+			1500,
+			true,
+		);
 		this.registerEvent(this.app.metadataCache.on('resolved', again));
 		this.registerEvent(
 			this.app.vault.on('rename', (f, old) => {
@@ -166,7 +205,7 @@ class BrainView extends ItemView {
 		);
 		this.registerEvent(this.app.vault.on('delete', again));
 	}
-	async refresh(force) {
+	async refresh(force = false) {
 		if (!this.v) return;
 		const g = await buildGraph(this.app, this.plugin.conf);
 		if (!this.v) return;
@@ -181,8 +220,8 @@ class BrainView extends ItemView {
 				text: 'Your notes will show up here as crystals once you add some.',
 			});
 		this.v.setGraph(g.notes, g.edges, this.plugin.conf.pos);
-		const pos = {};
-		g.notes.forEach((n, i) => (pos[n.id] = this.v.pos[i].map((x) => +x.toFixed(4))));
+		const pos: Record<string, Vec3> = {};
+		g.notes.forEach((n, i) => (pos[n.id] = this.v.pos[i].map((x) => +x.toFixed(4)) as Vec3));
 		if (JSON.stringify(pos) !== JSON.stringify(this.plugin.conf.pos)) {
 			this.plugin.conf.pos = pos;
 			await this.plugin.saveSettings();
@@ -191,14 +230,16 @@ class BrainView extends ItemView {
 	onResize() {
 		this.v?.size();
 	}
-	async onClose() {
+	onClose() {
 		this.v?.destroy();
 		this.v = null;
 		this.contentEl.empty();
+		return Promise.resolve();
 	}
 }
 class Tab extends PluginSettingTab {
-	constructor(app, p) {
+	p: CrystalBrain;
+	constructor(app: App, p: CrystalBrain) {
 		super(app, p);
 		this.p = p;
 	}
@@ -214,7 +255,7 @@ class Tab extends PluginSettingTab {
 			b
 				.setButtonText('Open')
 				.setCta()
-				.onClick(() => this.p.show()),
+				.onClick(() => void this.p.show()),
 		);
 		new Setting(el)
 			.setName('Folders to leave out')
@@ -254,15 +295,16 @@ class Tab extends PluginSettingTab {
 	}
 }
 export default class CrystalBrain extends Plugin {
+	conf: Conf;
 	async onload() {
-		this.conf = Object.assign({}, DEF, await this.loadData());
+		this.conf = Object.assign({}, DEF, (await this.loadData()) as Partial<Conf> | null);
 		this.registerView(TYPE, (l) => new BrainView(l, this));
-		this.addRibbonIcon('gem', 'Open Crystal Brain', () => this.show());
-		this.addCommand({ id: 'open', name: 'Open', callback: () => this.show() });
-		this.registerObsidianProtocolHandler('crystal-brain', () => this.show());
+		this.addRibbonIcon('gem', 'Open Crystal Brain', () => void this.show());
+		this.addCommand({ id: 'open', name: 'Open', callback: () => void this.show() });
+		this.registerObsidianProtocolHandler('crystal-brain', () => void this.show());
 		this.addSettingTab(new Tab(this.app, this));
 	}
-	each(f) {
+	each(f: (v: BrainView) => unknown) {
 		for (const l of this.app.workspace.getLeavesOfType(TYPE)) if (l.view instanceof BrainView) f(l.view);
 	}
 	async show() {
@@ -272,7 +314,7 @@ export default class CrystalBrain extends Plugin {
 			l = w.getLeaf('tab');
 			await l.setViewState({ type: TYPE, active: true });
 		}
-		w.revealLeaf(l);
+		await w.revealLeaf(l);
 	}
 	saveSettings() {
 		return this.saveData(this.conf);

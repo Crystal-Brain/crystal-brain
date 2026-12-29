@@ -5,33 +5,91 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { VN, V, T, SD, DIM, ORG, H } from './mesh.js';
+import { VN, V, T, SD, DIM, ORG, H } from './mesh';
 
-const bytes = (s) => {
+export type Vec3 = [number, number, number];
+export type Edge = [number, number];
+export interface GraphNote {
+	id: string;
+	name: string;
+	group: number;
+	color: string;
+	deg: number;
+	r: number;
+}
+type Saved = Record<string, Vec3>;
+type Plane = [number, number, number, number];
+interface Options {
+	spin: boolean;
+	labels: boolean;
+	light: boolean;
+	open: (path: string, e: PointerEvent) => void;
+}
+interface GemUniforms {
+	[k: string]: THREE.IUniform<unknown>;
+	P: THREE.IUniform<THREE.Vector4[]>;
+	C: THREE.IUniform<THREE.Color>;
+	dim: THREE.IUniform<number>;
+	glow: THREE.IUniform<number>;
+}
+interface ShellUniforms {
+	[k: string]: THREE.IUniform<unknown>;
+	S: THREE.IUniform<THREE.Texture | null>;
+	px: THREE.IUniform<THREE.Vector2>;
+	bend: THREE.IUniform<number>;
+	clear: THREE.IUniform<number>;
+}
+interface Shape {
+	geo: THREE.BufferGeometry;
+	planes: THREE.Vector4[];
+}
+interface Gem {
+	mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	u: GemUniforms;
+	c: THREE.Color;
+}
+interface Shell {
+	mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	u: ShellUniforms;
+}
+interface Flight {
+	p: THREE.Vector3;
+	t: THREE.Vector3;
+	s: number;
+	p0: THREE.Vector3;
+	t0: THREE.Vector3;
+}
+interface Tag {
+	i: number;
+	d: HTMLElement;
+	w: number;
+}
+
+const bytes = (s: string) => {
 	const b = atob(s),
 		u = new Uint8Array(b.length);
 	for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
 	return u.buffer;
 };
-const rand = (seed) => () => {
+const rand = (seed: number) => () => {
 	seed |= 0;
 	seed = (seed + 0x6d2b79f5) | 0;
 	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
 	t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
 	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
-const hash = (s) => {
+const hash = (s: string) => {
 	let h = 2166136261;
 	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
 	return h >>> 0;
 };
-const esc = (v) => new THREE.Vector3(v[0], v[2], -v[1]); // brain axes (z up) to screen axes (y up)
+const esc = (v: Vec3) => new THREE.Vector3(v[0], v[2], -v[1]); // brain axes (z up) to screen axes (y up)
 
 /* ---------- layout: keep every note inside the brain ---------- */
-let sdf = null;
-function sd(x, y, z) {
+let sdf: Int8Array | null = null;
+function sd(x: number, y: number, z: number) {
 	if (!sdf) sdf = new Int8Array(bytes(SD));
-	const c = (v, n) => Math.min(Math.max(v, 0), n - 1.001);
+	const c = (v: number, n: number) => Math.min(Math.max(v, 0), n - 1.001);
 	const a = c((x - ORG[0]) / H, DIM[0]),
 		b = c((y - ORG[1]) / H, DIM[1]),
 		d = c((z - ORG[2]) / H, DIM[2]);
@@ -41,8 +99,8 @@ function sd(x, y, z) {
 		u = a - i,
 		v = b - j,
 		w = d - k,
-		g = (p, q, r) => sdf[(p * DIM[1] + q) * DIM[2] + r];
-	const m = (p, q, t) => p + (q - p) * t;
+		g = (p: number, q: number, r: number) => sdf[(p * DIM[1] + q) * DIM[2] + r];
+	const m = (p: number, q: number, t: number) => p + (q - p) * t;
 	return (
 		(m(
 			m(m(g(i, j, k), g(i, j, k + 1), w), m(g(i, j + 1, k), g(i, j + 1, k + 1), w), v),
@@ -53,7 +111,7 @@ function sd(x, y, z) {
 		0.6
 	);
 }
-const HOMES = [
+const HOMES: Vec3[] = [
 	[0, 0, 0.35],
 	[0.45, -0.75, 0.15],
 	[-0.1, -0.35, 0.5],
@@ -65,13 +123,13 @@ const HOMES = [
 	[0.5, -0.3, -0.05],
 	[-0.5, -0.75, 0.2],
 ];
-export function layout(nodes, edges, saved) {
+export function layout(nodes: GraphNote[], edges: Edge[], saved: Saved): Vec3[] {
 	const N = nodes.length,
 		big = Math.min(1, Math.pow(70 / Math.max(N, 1), 0.4)),
 		crowd = Math.min(1, 70 / Math.max(N, 1));
-	const P = nodes.map((n) => {
+	const P = nodes.map((n): Vec3 => {
 		const s = saved && saved[n.id];
-		if (s) return s.slice();
+		if (s) return [s[0], s[1], s[2]];
 		const r = rand(hash(n.id)),
 			h = HOMES[n.group % HOMES.length];
 		const g = () => (r() + r() + r() - 1.5) * 0.45;
@@ -81,7 +139,7 @@ export function layout(nodes, edges, saved) {
 	nodes.forEach((n, i) => (n.r = R[i]));
 	const known = nodes.filter((n) => saved && saved[n.id]).length,
 		its = N > 2500 ? 40 : N > 1200 ? 90 : N > 400 ? 260 : known === N ? 0 : known > N * 0.7 ? 200 : 700;
-	const F = P.map(() => [0, 0, 0]),
+	const F = P.map((): Vec3 => [0, 0, 0]),
 		e = 0.05;
 	for (let it = 0; it < its; it++) {
 		for (const f of F) f[0] = f[1] = f[2] = 0;
@@ -154,10 +212,10 @@ vec3 env(vec3 d){
 
 /* ---------- cut crystals, traced in the shader ---------- */
 const NP = 20;
-function gemShape(seed) {
+function gemShape(seed: number): Shape {
 	const r = rand(seed),
-		pl = [],
-		j = (a) => (r() - 0.5) * a;
+		pl: Plane[] = [],
+		j = (a: number) => (r() - 0.5) * a;
 	for (let i = 0; i < 6; i++) {
 		const a = (i * Math.PI) / 3 + j(0.12);
 		pl.push([Math.cos(a), j(0.1), Math.sin(a), 0.7 + j(0.1)]);
@@ -178,7 +236,7 @@ function gemShape(seed) {
 		p[1] /= l;
 		p[2] /= l;
 	}
-	const pts = [],
+	const pts: THREE.Vector3[] = [],
 		a = new THREE.Vector3(),
 		b = new THREE.Vector3(),
 		c = new THREE.Vector3();
@@ -209,9 +267,9 @@ function gemShape(seed) {
 }
 const SG = '#define SOFT .008\n',
 	SS = '#define SOFT .045\n';
-const gemMat = (planes, col) =>
+const gemMat = (u: GemUniforms) =>
 	new THREE.ShaderMaterial({
-		uniforms: { P: { value: planes }, C: { value: col }, dim: { value: 1 }, glow: { value: 0 } },
+		uniforms: u,
 		vertexShader: `varying vec3 lp,lc,ln;void main(){lp=position;ln=normal;lc=(inverse(modelMatrix)*vec4(cameraPosition,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
 		fragmentShader:
 			SG +
@@ -241,18 +299,13 @@ const gemMat = (planes, col) =>
 	});
 
 /* ---------- glass shell, drawn over what is inside ---------- */
-const shellMat = (back) =>
+const shellMat = (back: boolean, u: ShellUniforms) =>
 	new THREE.ShaderMaterial({
 		side: back ? THREE.BackSide : THREE.FrontSide,
 		transparent: back,
 		depthWrite: !back,
 		blending: back ? THREE.AdditiveBlending : THREE.NoBlending,
-		uniforms: {
-			S: { value: null },
-			px: { value: new THREE.Vector2(1, 1) },
-			bend: { value: 0.03 },
-			clear: { value: 1 },
-		},
+		uniforms: u,
 		vertexShader: `varying vec3 wp,wn;varying vec2 vn;void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;wn=normal;vn=(viewMatrix*vec4(normal,0.)).xy;gl_Position=projectionMatrix*viewMatrix*w;}`,
 		fragmentShader:
 			SS +
@@ -276,34 +329,40 @@ const shellMat = (back) =>
 	});
 
 class CrystalPass extends Pass {
-	constructor(v) {
+	v: CrystalView;
+	src: THREE.IUniform<THREE.Texture | null>;
+	qm: THREE.ShaderMaterial;
+	bm: THREE.ShaderMaterial;
+	q: FullScreenQuad;
+	bg: FullScreenQuad;
+	a: THREE.WebGLRenderTarget;
+	constructor(v: CrystalView) {
 		super();
 		this.v = v;
 		this.needsSwap = true;
-		this.q = new FullScreenQuad(
-			new THREE.ShaderMaterial({
-				uniforms: { S: { value: null } },
-				depthTest: false,
-				depthWrite: false,
-				vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-				fragmentShader: `uniform sampler2D S;varying vec2 u;void main(){gl_FragColor=texture2D(S,u);}`,
-			}),
-		);
-		this.bg = new FullScreenQuad(
-			new THREE.ShaderMaterial({
-				depthTest: false,
-				depthWrite: false,
-				vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-				fragmentShader: `varying vec2 u;void main(){float d=length((u-.5)*vec2(1.25,1.));vec3 c=mix(vec3(.010,.022,.052),vec3(.0012,.002,.006),smoothstep(.05,.75,d));c+=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)*.0009;gl_FragColor=vec4(c,1.);}`,
-			}),
-		);
+		this.src = { value: null };
+		this.qm = new THREE.ShaderMaterial({
+			uniforms: { S: this.src },
+			depthTest: false,
+			depthWrite: false,
+			vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+			fragmentShader: `uniform sampler2D S;varying vec2 u;void main(){gl_FragColor=texture2D(S,u);}`,
+		});
+		this.q = new FullScreenQuad(this.qm);
+		this.bm = new THREE.ShaderMaterial({
+			depthTest: false,
+			depthWrite: false,
+			vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+			fragmentShader: `varying vec2 u;void main(){float d=length((u-.5)*vec2(1.25,1.));vec3 c=mix(vec3(.010,.022,.052),vec3(.0012,.002,.006),smoothstep(.05,.75,d));c+=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)*.0009;gl_FragColor=vec4(c,1.);}`,
+		});
+		this.bg = new FullScreenQuad(this.bm);
 		this.a = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
 	}
-	setSize(w, h) {
+	setSize(w: number, h: number) {
 		this.a.setSize(w, h);
-		this.v.front.material.uniforms.px.value.set(1 / w, 1 / h);
+		this.v.front.u.px.value.set(1 / w, 1 / h);
 	}
-	render(r, write) {
+	render(r: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget) {
 		const v = this.v,
 			ac = r.autoClear;
 		r.autoClear = false;
@@ -311,33 +370,87 @@ class CrystalPass extends Pass {
 		r.clear();
 		this.bg.render(r);
 		r.render(v.inside, v.cam);
-		v.front.visible = false;
-		v.rear.visible = true;
+		v.front.mesh.visible = false;
+		v.rear.mesh.visible = true;
 		r.clearDepth();
 		r.render(v.glass, v.cam);
 		r.setRenderTarget(write);
 		r.clear();
-		this.q.material.uniforms.S.value = this.a.texture;
+		this.src.value = this.a.texture;
 		this.q.render(r);
-		v.front.visible = true;
-		v.rear.visible = false;
-		v.front.material.uniforms.S.value = this.a.texture;
+		v.front.mesh.visible = true;
+		v.rear.mesh.visible = false;
+		v.front.u.S.value = this.a.texture;
 		r.render(v.glass, v.cam);
 		r.autoClear = ac;
 	}
 	dispose() {
 		this.a.dispose();
 		this.q.dispose();
-		this.q.material.dispose();
+		this.qm.dispose();
 		this.bg.dispose();
-		this.bg.material.dispose();
+		this.bm.dispose();
 	}
 }
 
+const shell = (geo: THREE.BufferGeometry, back: boolean): Shell => {
+	const u: ShellUniforms = {
+		S: { value: null },
+		px: { value: new THREE.Vector2(1, 1) },
+		bend: { value: 0.03 },
+		clear: { value: 1 },
+	};
+	return { mesh: new THREE.Mesh(geo, shellMat(back, u)), u };
+};
+
 export class CrystalView {
-	constructor(el, opt) {
+	el: HTMLElement;
+	opt: Options;
+	r: THREE.WebGLRenderer;
+	lab: HTMLElement;
+	inside: THREE.Scene;
+	glass: THREE.Scene;
+	cam: THREE.PerspectiveCamera;
+	home: THREE.Vector3;
+	shellGeo: THREE.BufferGeometry;
+	front: Shell;
+	rear: Shell;
+	shapes: Shape[];
+	gems: Gem[];
+	notes: GraphNote[];
+	edges: Edge[];
+	pos: Vec3[];
+	v: THREE.Vector3[];
+	near: Set<number>[];
+	lines: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null;
+	LV: number;
+	top: number[];
+	sel: number;
+	found: Set<number> | null;
+	tags: Tag[];
+	ctl: OrbitControls;
+	comp: EffectComposer;
+	crystal: CrystalPass;
+	bloom: UnrealBloomPass;
+	ray: THREE.Raycaster;
+	m: THREE.Vector2;
+	ro: ResizeObserver;
+	win: Window;
+	raf: number;
+	fly: Flight | null;
+	dirty: boolean;
+	pick: boolean;
+	rest: number;
+	last: number;
+	scale: number;
+	barH: number;
+	w: number;
+	h: number;
+	t: number;
+	n: number;
+	constructor(el: HTMLElement, opt: Options) {
 		this.el = el;
-		this.opt = Object.assign({ spin: true, labels: false, light: false, open() {} }, opt);
+		this.opt = { ...opt };
 		const r = (this.r = new THREE.WebGLRenderer({
 			antialias: false,
 			powerPreference: 'high-performance',
@@ -383,10 +496,10 @@ export class CrystalView {
 			}
 		}
 		this.shellGeo = g;
-		this.front = new THREE.Mesh(g, shellMat(false));
-		this.rear = new THREE.Mesh(g, shellMat(true));
-		this.glass.add(this.front, this.rear);
-		this.shapes = [...Array(8)].map((_, i) => gemShape(101 + i * 37));
+		this.front = shell(g, false);
+		this.rear = shell(g, true);
+		this.glass.add(this.front.mesh, this.rear.mesh);
+		this.shapes = Array.from({ length: 8 }, (_, i) => gemShape(101 + i * 37));
 		this.gems = [];
 		this.notes = [];
 		this.edges = [];
@@ -417,7 +530,7 @@ export class CrystalView {
 		this.m = new THREE.Vector2(9, 9);
 		this.scale = 1;
 		const c = r.domElement;
-		let dn = null;
+		let dn: [number, number] | null = null;
 		c.addEventListener('pointermove', (e) => {
 			const b = c.getBoundingClientRect();
 			this.m.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2);
@@ -443,12 +556,11 @@ export class CrystalView {
 		this.t = 0;
 		this.n = 0;
 		this.last = performance.now();
-		this.loop = this.loop.bind(this);
 		this.tick();
 	}
 	tick() {
 		this.win = this.el.ownerDocument.defaultView || window;
-		this.raf = this.win.requestAnimationFrame(this.loop);
+		this.raf = this.win.requestAnimationFrame((now) => this.loop(now));
 	}
 	size() {
 		const w = this.el.clientWidth,
@@ -466,7 +578,7 @@ export class CrystalView {
 		this.cam.updateProjectionMatrix();
 		this.dirty = true;
 	}
-	setOption(k, v) {
+	setOption(k: 'spin' | 'labels' | 'light', v: boolean) {
 		this.opt[k] = v;
 		if (k === 'spin') this.ctl.autoRotate = v;
 		if (k === 'light') {
@@ -476,14 +588,14 @@ export class CrystalView {
 		if (k === 'labels') this.mark();
 		this.dirty = true;
 	}
-	setGraph(notes, edges, saved) {
+	setGraph(notes: GraphNote[], edges: Edge[], saved: Saved) {
 		this.clear();
 		this.notes = notes;
 		this.edges = edges;
 		const P = layout(notes, edges, saved);
 		this.pos = P;
 		this.v = P.map(esc);
-		this.near = notes.map(() => new Set());
+		this.near = notes.map(() => new Set<number>());
 		for (const [a, b] of edges) {
 			this.near[a].add(b);
 			this.near[b].add(a);
@@ -492,21 +604,25 @@ export class CrystalView {
 			const r = rand(hash(n.id) ^ 77),
 				s = this.shapes[(r() * 8) | 0],
 				c = new THREE.Color(n.color),
-				hsl = {};
+				hsl = { h: 0, s: 0, l: 0 };
 			c.getHSL(hsl);
 			c.setHSL(
 				hsl.h > 0.09 && hsl.h < 0.16 ? hsl.h + 0.018 : hsl.h,
 				hsl.s < 0.2 ? hsl.s : Math.max(hsl.s, 0.88),
 				Math.min(Math.max(hsl.l, 0.48), 0.6),
 			);
-			const m = new THREE.Mesh(s.geo, gemMat(s.planes, c));
+			const u: GemUniforms = {
+				P: { value: s.planes },
+				C: { value: c },
+				dim: { value: 1 },
+				glow: { value: 0 },
+			};
+			const m = new THREE.Mesh(s.geo, gemMat(u));
 			m.position.copy(this.v[i]);
 			m.scale.setScalar(n.r * 1.02);
 			m.rotation.set((r() - 0.5) * 1.3, r() * 6.3, (r() - 0.5) * 1.3);
-			m.userData.i = i;
-			m.userData.c = c;
 			this.inside.add(m);
-			this.gems.push(m);
+			this.gems.push({ mesh: m, u, c });
 		});
 		// one mesh holds every thread of light
 		const SEG = 14,
@@ -591,8 +707,8 @@ export class CrystalView {
 	}
 	clear() {
 		for (const m of this.gems) {
-			this.inside.remove(m);
-			m.material.dispose();
+			this.inside.remove(m.mesh);
+			m.mesh.material.dispose();
 		}
 		this.gems = [];
 		if (this.lines) {
@@ -607,8 +723,11 @@ export class CrystalView {
 	hit() {
 		if (Math.abs(this.m.x) > 1) return -1;
 		this.ray.setFromCamera(this.m, this.cam);
-		const h = this.ray.intersectObjects(this.gems, false);
-		return h.length ? h[0].object.userData.i : -1;
+		const h = this.ray.intersectObjects(
+			this.gems.map((g) => g.mesh),
+			false,
+		);
+		return h.length ? this.gems.findIndex((g) => g.mesh === h[0].object) : -1;
 	}
 	mark() {
 		const s = this.sel,
@@ -617,7 +736,7 @@ export class CrystalView {
 		if (!L) return;
 		this.gems.forEach((m, i) => {
 			const f = this.found && this.found.has(i),
-				u = m.material.uniforms;
+				u = m.u;
 			u.dim.value = on ? (on.has(i) ? 1.05 : 0.2) : this.found && !f ? 0.2 : 1;
 			u.glow.value = i === s || f ? 0.7 : 0;
 		});
@@ -627,7 +746,7 @@ export class CrystalView {
 		this.edges.forEach(([a, b], e) => {
 			const lo = this.notes[a].deg < this.notes[b].deg ? a : b,
 				hot = a === s || b === s;
-			q.copy(this.gems[lo].userData.c)
+			q.copy(this.gems[lo].c)
 				.lerp(w, hot ? 0.35 : 0.22)
 				.multiplyScalar(
 					hot
@@ -654,12 +773,12 @@ export class CrystalView {
 			d.textContent = this.notes[i].name;
 			d.style.borderColor = this.notes[i].color;
 			this.lab.appendChild(d);
-			return { i, d };
+			return { i, d, w: 0 };
 		});
 		this.r.domElement.style.cursor = s >= 0 ? 'pointer' : 'grab';
 		this.dirty = true;
 	}
-	search(q) {
+	search(q: string) {
 		q = q.trim().toLowerCase();
 		if (!q) {
 			this.found = null;
@@ -673,7 +792,7 @@ export class CrystalView {
 		if (f.length === 1) this.goto(f[0]);
 		return f.length;
 	}
-	goto(i) {
+	goto(i: number) {
 		const v = this.v[i],
 			d = this.cam.position.clone().sub(this.ctl.target).normalize().multiplyScalar(2.1);
 		this.fly = {
@@ -700,18 +819,20 @@ export class CrystalView {
 		const z = this.cam.position.distanceTo(this.ctl.target),
 			q = Math.min(1, Math.max(0, (z - 0.9) / 1.7)),
 			k = (0.42 + 0.58 * q * q * (3 - 2 * q)) * (this.sel >= 0 || this.found ? 0.6 : 1);
-		this.front.material.uniforms.clear.value = this.rear.material.uniforms.clear.value = k;
-		this.barH = this.el.querySelector('.crystal-brain-bar')?.offsetHeight + 12 || 0;
+		this.front.u.clear.value = this.rear.u.clear.value = k;
+		const bar = this.el.querySelector<HTMLElement>('.crystal-brain-bar');
+		this.barH = bar ? bar.offsetHeight + 12 : 0;
 		this.comp.render();
 		const v = new THREE.Vector3(),
-			used = [];
-		for (const { i, d } of this.tags || []) {
+			used: Vec3[] = [];
+		for (const tag of this.tags || []) {
+			const { i, d } = tag;
 			v.copy(this.v[i]);
 			v.y += this.notes[i].r * 1.7;
 			v.project(this.cam);
-			let x = (v.x * 0.5 + 0.5) * this.w,
-				y = (0.5 - v.y * 0.5) * this.h;
-			const wd = d._w || (d._w = d.offsetWidth),
+			const x = (v.x * 0.5 + 0.5) * this.w;
+			let y = (0.5 - v.y * 0.5) * this.h;
+			const wd = tag.w || (tag.w = d.offsetWidth),
 				ok = v.z < 1 && x > 0 && x < this.w && y > this.barH + 20 && y < this.h;
 			let n = 0;
 			while (n < 5 && used.some((b) => Math.abs(b[0] - x) < (b[2] + wd) / 2 + 4 && Math.abs(b[1] - y) < 21)) {
@@ -726,7 +847,7 @@ export class CrystalView {
 			}
 		}
 	}
-	loop(now) {
+	loop(now: number) {
 		this.tick();
 		const dt = now - this.last;
 		this.last = now;
@@ -777,8 +898,8 @@ export class CrystalView {
 		this.ctl.dispose();
 		this.shapes.forEach((s) => s.geo.dispose());
 		this.shellGeo.dispose();
-		this.front.material.dispose();
-		this.rear.material.dispose();
+		this.front.mesh.material.dispose();
+		this.rear.mesh.material.dispose();
 		this.crystal.dispose();
 		this.bloom.dispose();
 		this.comp.dispose();

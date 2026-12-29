@@ -48,7 +48,7 @@ npm ci
 npm run build
 ```
 
-The brain shape in `src/mesh.js` is generated, not scanned from a real brain. `tools/make_shape.py` makes it and `tools/pack_shape.py` shrinks it (this step uses Blender's `bpy` module).
+The brain shape in `src/mesh.ts` is generated, not scanned from a real brain. `tools/make_shape.py` makes it and `tools/pack_shape.py` shrinks it (this step uses Blender's `bpy` module).
 
 ## Credits
 
