@@ -97,7 +97,7 @@ class BrainView extends ItemView {
 	}
 	async onOpen() {
 		const el = this.contentEl,
-			s = this.plugin.settings;
+			s = this.plugin.conf;
 		el.empty();
 		el.addClass('crystal-brain-view');
 		try {
@@ -156,7 +156,7 @@ class BrainView extends ItemView {
 		this.registerEvent(this.app.metadataCache.on('resolved', again));
 		this.registerEvent(
 			this.app.vault.on('rename', (f, old) => {
-				const p = this.plugin.settings.pos;
+				const p = this.plugin.conf.pos;
 				if (p[old]) {
 					p[f.path] = p[old];
 					delete p[old];
@@ -168,7 +168,7 @@ class BrainView extends ItemView {
 	}
 	async refresh(force) {
 		if (!this.v) return;
-		const g = await buildGraph(this.app, this.plugin.settings);
+		const g = await buildGraph(this.app, this.plugin.conf);
 		if (!this.v) return;
 		const sig = JSON.stringify([g.notes.map((n) => [n.id, n.color, n.group]), g.edges]);
 		if (sig === this.sig && !force) return;
@@ -180,11 +180,11 @@ class BrainView extends ItemView {
 				cls: 'crystal-brain-note is-hint',
 				text: 'Your notes will show up here as crystals once you add some.',
 			});
-		this.v.setGraph(g.notes, g.edges, this.plugin.settings.pos);
+		this.v.setGraph(g.notes, g.edges, this.plugin.conf.pos);
 		const pos = {};
 		g.notes.forEach((n, i) => (pos[n.id] = this.v.pos[i].map((x) => +x.toFixed(4))));
-		if (JSON.stringify(pos) !== JSON.stringify(this.plugin.settings.pos)) {
-			this.plugin.settings.pos = pos;
+		if (JSON.stringify(pos) !== JSON.stringify(this.plugin.conf.pos)) {
+			this.plugin.conf.pos = pos;
 			await this.plugin.saveSettings();
 		}
 	}
@@ -204,7 +204,7 @@ class Tab extends PluginSettingTab {
 	}
 	display() {
 		const el = this.containerEl,
-			s = this.p.settings;
+			s = this.p.conf;
 		el.empty();
 		const redo = async () => {
 			await this.p.saveSettings();
@@ -255,7 +255,7 @@ class Tab extends PluginSettingTab {
 }
 export default class CrystalBrain extends Plugin {
 	async onload() {
-		this.settings = Object.assign({}, DEF, await this.loadData());
+		this.conf = Object.assign({}, DEF, await this.loadData());
 		this.registerView(TYPE, (l) => new BrainView(l, this));
 		this.addRibbonIcon('gem', 'Open Crystal Brain', () => this.show());
 		this.addCommand({ id: 'open', name: 'Open', callback: () => this.show() });
@@ -275,6 +275,6 @@ export default class CrystalBrain extends Plugin {
 		w.revealLeaf(l);
 	}
 	saveSettings() {
-		return this.saveData(this.settings);
+		return this.saveData(this.conf);
 	}
 }
